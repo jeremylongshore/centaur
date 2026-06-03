@@ -631,10 +631,12 @@ export function rustSessionEventToServerNotification(source: unknown): RustSessi
     return { kind: 'failed', error: String(data.error ?? 'Execution failed') }
   }
 
-  if (
-    eventKind === 'session.execution_completed' ||
-    eventKind === 'session.execution_cancelled'
-  ) {
+  if (eventKind === 'session.execution_cancelled') {
+    const data = isRecord(source.data) ? source.data : source
+    return { kind: 'failed', error: String(data.error ?? data.message ?? 'Execution cancelled') }
+  }
+
+  if (eventKind === 'session.execution_completed') {
     return { kind: 'completed' }
   }
 

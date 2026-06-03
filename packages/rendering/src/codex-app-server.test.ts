@@ -609,6 +609,42 @@ describe('CodexAppServerRendererEventMapper', () => {
     })
   })
 
+  it('marks open tasks as errors on Rust session cancellations and emits done', () => {
+    const mapper = new CodexAppServerRendererEventMapper()
+    mapper.process({
+      type: 'item.started',
+      item: { id: 'cmd-1', type: 'commandExecution', command: 'kubectl get pods' }
+    })
+
+    const events = mapper.process({
+      eventKind: 'session.execution_cancelled',
+      data: { error: 'Execution cancelled' }
+    })
+
+    expect(events).toContainEqual({
+      type: 'renderer.task.update',
+      task: {
+        id: 'cmd-1',
+        title: '1. Command execution',
+        status: 'error',
+        details: undefined,
+        output: undefined
+      },
+      flush: true
+    })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'renderer.message.delta',
+        delta: 'Execution failed: Execution cancelled'
+      })
+    )
+    expect(events.at(-1)).toMatchObject({
+      type: 'renderer.done',
+      answerMarkdown: 'Execution failed: Execution cancelled',
+      error: 'Execution cancelled'
+    })
+  })
+
   it('maps raw turn.failed notifications to a visible failure final', () => {
     const mapper = new CodexAppServerRendererEventMapper()
     mapper.process({

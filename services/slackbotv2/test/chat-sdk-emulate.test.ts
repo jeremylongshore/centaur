@@ -816,6 +816,52 @@ describe('slackbotv2', () => {
     expect(codexApi.appends).toHaveLength(1)
     expect(codexApi.executes).toHaveLength(1)
   })
+
+  it('renders session cancellation events as visible final text', async () => {
+    codexApi.autoRespond = false
+
+    const parent = await postUserMessage('Context before a cancelled turn.')
+    const mention = await postUserMessage(`<@${BOT_USER_ID}> run a cancelled turn`, parent.ts)
+    const waits: Promise<unknown>[] = []
+    const response = await bot.app.request(
+      '/api/webhooks/slack',
+      signedSlackEvent({
+        event_id: 'Ev-slackbotv2-session-cancelled',
+        event: {
+          type: 'app_mention',
+          user: USER_ID,
+          channel: CHANNEL_ID,
+          team: TEAM_ID,
+          ts: mention.ts,
+          thread_ts: parent.ts,
+          text: `<@${BOT_USER_ID}> run a cancelled turn`
+        }
+      }),
+      {},
+      waitUntilContext(waits)
+    )
+
+    expect(response.status).toBe(200)
+    await waitFor(() => codexApi.executes.length === 1)
+    await waitFor(() => codexApi.eventRequests.length === 1)
+    await waitFor(() => codexApi.streamCount === 1)
+
+    codexApi.emitSessionEvent(threadKey(parent.ts), 'session.execution_cancelled', {
+      execution_id: 'exe-cancelled',
+      error: 'Execution cancelled'
+    })
+
+    await Promise.all(waits)
+    const transcripts = slackStreamTranscripts(slackApi.calls)
+    expect(transcripts).toHaveLength(1)
+    const markdownChunks = transcripts[0]!.chunks.filter(chunk => chunk.type === 'markdown_text')
+    expect(markdownChunks).toEqual([
+      {
+        type: 'markdown_text',
+        text: 'Execution failed: Execution cancelled'
+      }
+    ])
+  })
 })
 
 function createTestBot(
@@ -1090,6 +1136,7 @@ type MockSessionApi = {
   creates: MockSessionRequest<SlackbotV2CreateSessionRequest>[]
   emitOutputLine(threadKey: string, line: string): void
   emitOutputLines(threadKey: string, lines: string[]): void
+  emitSessionEvent(threadKey: string, event: string, data: unknown): void
   eventRequests: MockSessionEventRequest[]
   executes: MockSessionRequest<SlackbotV2ExecuteSessionRequest>[]
   failNextExecute: boolean
@@ -1208,6 +1255,16 @@ async function startMockCodexApi(): Promise<MockSessionApi> {
     },
     emitOutputLines(threadKey: string, lines: string[]) {
       for (const line of lines) api.emitOutputLine(threadKey, line)
+    },
+    emitSessionEvent(threadKey: string, event: string, data: unknown) {
+      emitMockSessionEvent({
+        data: typeof data === 'string' ? data : JSON.stringify(data),
+        event,
+        events,
+        id: ++eventId,
+        streams,
+        threadKey
+      })
     },
     async close() {
       closeStreams()
